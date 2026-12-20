@@ -1,39 +1,39 @@
-# 斑马英语 · 儿童英语启蒙 PWA
+# Zebra English — Kids English Learning PWA
 
-一个面向低龄儿童的英语启蒙网页应用，仿斑马英语风格。无需后端，纯静态资源，可安装到手机桌面（iOS / Android PWA）。
+A lightweight English learning web app for young children, inspired by Zebra English. It is fully static with no backend and can be installed on iOS or Android as a PWA.
 
-## 功能
+## Features
 
-- **课程**：12 个级别 / 36 个单元 / 216 个单词，全部直接开放，无需解锁
-- **学习流程**：单词卡 → 跟读 → 听音选图测验 → 完成页（可一键进入下一章）
-- **低龄设计**：大图片、语音引导、图片选项，孩子不认字也能玩
-- **发音**：英文/中文优先使用有道真实语音，失败时回退到浏览器语音合成
-- **进度**：本地保存星星、已完成单元、签到、昵称、语速；个人中心支持「备份进度码 / 恢复进度码」跨设备搬运
-- **PWA**：可添加到主屏幕，支持离线缓存与自动更新
+- **Courses**: 12 levels / 36 units / 216 words, all open from the start — no unlocking required
+- **Learning flow**: word card → repetition → listen-and-pick quiz → completion page (one tap to continue to the next unit)
+- **Designed for toddlers**: large pictures, voice guidance, and image-only quiz options, so kids can use it without reading
+- **Pronunciation**: uses real-voice audio first, with browser speech synthesis as a fallback
+- **Progress**: stars, completed units, check-in streak, nickname, and speech rate are saved locally. The Profile page offers **Backup Progress Code** and **Restore Progress Code** for manual transfer between devices
+- **PWA**: installable on the home screen, with offline caching and automatic updates
 
-## 本地运行
+## Run locally
 
-直接用浏览器打开 `index.html` 即可。建议用本地 HTTP 服务以便 Service Worker 正常工作：
+Open `index.html` directly in a browser. For Service Worker support, a local HTTP server is recommended:
 
 ```bash
 python -m http.server 8080
 ```
 
-然后访问 `http://localhost:8080/`。
+Then visit `http://localhost:8080/`.
 
-## 文件说明
+## Files
 
-| 文件 | 说明 |
+| File | Description |
 | --- | --- |
-| `index.html` | 页面骨架与 SVG 图标 |
-| `app.js` | 应用逻辑、状态、发音、学习流程、测验、进度码 |
-| `data.js` | 课程/单元/单词数据 |
-| `styles.css` | 全部样式 |
-| `manifest.webmanifest` | PWA 安装配置 |
-| `sw.js` | Service Worker 缓存与更新 |
-| `make_icons.py` | 生成各尺寸图标（需 Pillow） |
-| `icon-*.png` / `apple-touch-icon.png` / `favicon.png` | 应用图标 |
+| `index.html` | Page shell and SVG icon sprites |
+| `app.js` | App logic, state, audio, learning flow, quiz, progress codes |
+| `data.js` | Course, unit, and word data |
+| `styles.css` | All styles |
+| `manifest.webmanifest` | PWA install configuration |
+| `sw.js` | Service Worker cache and updates |
+| `make_icons.py` | Generates icons in all sizes (requires Pillow) |
+| `icon-*.png` / `apple-touch-icon.png` / `favicon.png` | App icons |
 
-## 隐私
+## Privacy
 
-应用不上传任何数据。所有学习进度保存在设备本地；跨设备迁移通过家长手动复制「进度码」完成。
+The app uploads no data. All learning progress is stored on the device. Moving progress to another device is done manually by the parent using a progress code.
