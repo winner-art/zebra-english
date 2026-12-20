@@ -5,7 +5,7 @@
 /* ---------- 状态 ---------- */
 const STORAGE_KEY = 'zebra_english_v1';
 function defaultState(){
-  return { stars:0, completed:{}, streak:0, lastCheckin:null, name:'小斑马', rate:0.85, words:0, videoDone:false };
+  return { stars:0, completed:{}, streak:0, lastCheckin:null, name:'小斑马', rate:0.85, words:0, videoDone:false, _t:0 };
 }
 function loadState(){
   try{
@@ -15,6 +15,7 @@ function loadState(){
   return defaultState();
 }
 function saveState(){
+  state._t = Date.now();
   try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }catch(e){}
 }
 let state = loadState();
@@ -61,6 +62,198 @@ function applyProgressCode(p){
   state.name=typeof p.n==='string'&&p.n.trim()?p.n.trim().slice(0,8):state.name;
   state.rate=Number(p.r)===1?1:0.85;
   saveState();
+}
+
+/* ---------- 账号登录 + 云端同步：进度按登录用户(user_id)关联 ---------- */
+// 每次打开应用都需要登录：会话只保存在内存中，不写入 localStorage，关闭/刷新即失效。
+let authSession=null;
+function saveAuthSession(s){
+  authSession=s||null;
+}
+function authValid(){ return !!(authSession && authSession.access_token && (authSession.expires_at||0)>Date.now()+30000); }
+function authEmail(){ return (authSession&&authSession.user&&authSession.user.email)||''; }
+function cloudApiBase(){ return String(window.ZEBRA_SUPABASE_URL||'').trim().replace(/\/+$/,''); }
+function cloudApiKey(){ return String(window.ZEBRA_SUPABASE_KEY||'').trim(); }
+function cloudEnabled(){ return !!cloudApiBase() && !!cloudApiKey(); }
+
+/* 云端进度只接受已知字段，防止脏数据 */
+function sanitizeCloudState(s){
+  if(!s || typeof s!=='object') return null;
+  const valid=new Set(UNITS.map(u=>u.id));
+  const completed={};
+  const src=s.completed||{};
+  Object.keys(src).forEach(id=>{ if(valid.has(id)&&src[id]) completed[id]=true; });
+  return Object.assign(defaultState(),{
+    stars:Math.max(0,Number(s.stars)||0),
+    completed,
+    streak:Math.max(0,Number(s.streak)||0),
+    lastCheckin:typeof s.lastCheckin==='string'?s.lastCheckin:null,
+    name:typeof s.name==='string'&&s.name.trim()?s.name.trim().slice(0,8):'小斑马',
+    rate:Number(s.rate)===1?1:0.85,
+    words:Math.max(0,Number(s.words)||0),
+    videoDone:false,
+    _t:Number(s._t)||0
+  });
+}
+let cloudStatus='off';   // off | syncing | ok | error
+let cloudLastSync=0;
+let _pushTimer=null, _pushing=false, _suppressSync=false;
+function updateCloudStatus(st, msg){
+  if(st) cloudStatus=st;
+  const el=$('#cloud-status');
+  if(!el) return;
+  const label={off:'未登录',syncing:'同步中…',ok:'已同步 ☁️',error:'同步失败'}[cloudStatus]||cloudStatus;
+  el.textContent=msg||label;
+}
+function authFetch(path, opts, token){
+  const base=cloudApiBase(), key=cloudApiKey();
+  if(!base || !key) return Promise.reject(new Error('云同步未配置'));
+  const headers=Object.assign({'Content-Type':'application/json','apikey':key}, (opts&&opts.headers)||{});
+  if(token) headers['Authorization']='Bearer '+token;
+  return fetch(base+path, Object.assign({cache:'no-store'},opts||{},{headers}));
+}
+function authApi(path, payload, token){
+  const opts={method:'POST', body:JSON.stringify(payload||{})};
+  return authFetch(path, opts, token).then(r=>r.json().then(j=>({ok:r.ok,status:r.status,data:j})));
+}
+/* 把技术错误翻译成对用户友好的中文提示，不暴露数据库报错 */
+function friendlyAuthError(res, mode){
+  const d=res.data||{};
+  const code=d.error_code||d.code||'';
+  const raw=(d.msg||d.message||d.error_description||d.error||'').toLowerCase();
+  if(mode==='signup'){
+    if(code==='email_exists'||raw.indexOf('already registered')>=0) return '这个邮箱已经注册过了，请直接登录';
+    if(code==='email_address_invalid'||raw.indexOf('invalid')>=0&&raw.indexOf('email')>=0) return '邮箱地址格式不正确，请检查后重试';
+    if(code==='weak_password'||raw.indexOf('password')>=0) return '密码太短了，请至少设置 6 位';
+    if(code==='over_email_send_rate_limit') return '操作太频繁，请稍后再试';
+    return '注册失败，请稍后重试';
+  }
+  // 登录：无论是账号不存在还是密码错，统一提示，避免暴露账号信息
+  return '用户名或密码错误';
+}
+function authSignIn(email,password){
+  return authApi('/auth/v1/token?grant_type=password',{email,password})
+    .then(res=>{ if(!res.ok||!res.data.access_token) throw new Error(friendlyAuthError(res,'signin')); return saveSessionFromAuth(res.data); });
+}
+function authSignUp(email,password){
+  return authApi('/auth/v1/signup',{email,password})
+    .then(res=>{
+      if(!res.ok) throw new Error(friendlyAuthError(res,'signup'));
+      if(res.data.access_token) return saveSessionFromAuth(res.data);
+      return {needConfirm:true};
+    });
+}
+function saveSessionFromAuth(d){
+  const exp=(d.expires_in||3600)*1000+Date.now();
+  const s={access_token:d.access_token, refresh_token:d.refresh_token, expires_at:exp, user:d.user||{email:''}};
+  saveAuthSession(s);
+  return s;
+}
+function authRefresh(){
+  if(!authSession||!authSession.refresh_token) return Promise.reject(new Error('无刷新令牌'));
+  return authApi('/auth/v1/token?grant_type=refresh_token',{refresh_token:authSession.refresh_token}).then(res=>{
+    if(!res.ok||!res.data.access_token) throw new Error('会话已过期');
+    return saveSessionFromAuth(res.data);
+  });
+}
+function authSignOut(){
+  const token=authSession&&authSession.access_token;
+  const p=token?authFetch('/auth/v1/logout',{method:'POST'},token).catch(()=>{}):Promise.resolve();
+  return p.then(()=>{ saveAuthSession(null); cloudStatus='off'; scheduleCloudPush(); });
+}
+function ensureToken(){
+  if(authValid()) return Promise.resolve(authSession.access_token);
+  if(authSession&&authSession.refresh_token) return authRefresh().then(s=>s.access_token);
+  return Promise.reject(new Error('未登录'));
+}
+function cloudFetch(rpcName, payload){
+  return ensureToken().then(token=>authFetch('/rest/v1/rpc/'+rpcName,{
+    method:'POST', body:JSON.stringify(payload||{})
+  },token));
+}
+function pushCloud(force){
+  if(!cloudEnabled()||!authSession) return Promise.resolve(false);
+  if(_pushing && !force) return Promise.resolve(false);
+  _pushing=true; updateCloudStatus('syncing');
+  return cloudFetch('zebra_save_progress',{p_state:state})
+    .then(r=>{ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
+    .then(j=>{ if(!j||j.ok!==true) throw new Error('bad response'); cloudLastSync=Date.now(); updateCloudStatus('ok'); return true; })
+    .catch(()=>{ updateCloudStatus('error'); return false; })
+    .finally(()=>{ _pushing=false; });
+}
+function scheduleCloudPush(){
+  if(!cloudEnabled()||!authSession||_suppressSync) return;
+  clearTimeout(_pushTimer);
+  _pushTimer=setTimeout(()=>{ pushCloud(); }, 900);
+}
+function pullCloud(opts){
+  opts=opts||{};
+  if(!cloudEnabled()||!authSession) return Promise.resolve({ok:false,reason:'not logged in'});
+  updateCloudStatus('syncing');
+  return cloudFetch('zebra_get_progress',{})
+    .then(r=>{ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
+    .then(j=>{
+      if(j===null || j===undefined){ updateCloudStatus('ok'); return {ok:true,found:false}; }
+      if(!j||typeof j!=='object'||!j.state){ updateCloudStatus('error'); return {ok:false,reason:'bad response'}; }
+      const clean=sanitizeCloudState(j.state);
+      if(!clean){ updateCloudStatus('error'); return {ok:false,reason:'bad state'}; }
+      const localT=Number(state._t)||0;
+      if(clean._t>localT || opts.force){
+        _suppressSync=true;
+        state=clean;
+        try{ localStorage.setItem(STORAGE_KEY,JSON.stringify(state)); }catch(e){}
+        _suppressSync=false;
+        cloudLastSync=Date.now(); updateCloudStatus('ok');
+        return {ok:true,found:true,applied:true};
+      }
+      cloudLastSync=Date.now(); updateCloudStatus('ok');
+      return {ok:true,found:true,applied:false};
+    })
+    .catch(()=>{ updateCloudStatus('error'); return {ok:false,reason:'network'}; });
+}
+function afterLogin(){
+  // 登录后以账号里保存的进度为准；账号还没有记录时，把本机进度传上去作为初始进度
+  return pullCloud({force:true}).then(res=>{
+    if(res.ok && !res.found) return pushCloud(true).then(()=>res);
+    return res;
+  });
+}
+function showAuthModal(force){
+  if(!cloudEnabled()){ toast('请先在 sync-config.js 配置 Supabase'); return; }
+  const email=authEmail();
+  overlay.innerHTML=`<div class="code-modal" id="auth-modal">
+    <div class="code-card">
+      ${force?'':`<button class="icon-btn code-close" data-act="code-close">${icon('ico-back')}</button>`}
+      <div class="code-emoji">🔐</div>
+      <h3>账号登录</h3>
+      <p>${authSession?'当前账号：'+email+'<br>点「同步进度」把现在学到的地方保存到账号，下次登录就能接着学。':'登录后，换任何设备登录同一个账号，都会从账号保存的进度接着学。'}</p>
+      ${authSession?'':`<input class="code-box" id="auth-email" style="min-height:auto" type="email" placeholder="邮箱" autocomplete="username">
+      <input class="code-box" id="auth-pass" style="min-height:auto" type="password" placeholder="密码" autocomplete="current-password">
+      <div id="auth-error" style="color:#d03050;font-size:13px;font-weight:600;min-height:18px;margin-top:6px;text-align:left"></div>`}
+      <div class="code-actions">
+        ${authSession?`<button class="big-btn" data-act="auth-sync">同步进度</button><button class="big-btn ghost" data-act="auth-logout">退出登录</button>`:`<button class="big-btn" data-act="auth-signin">登录</button><button class="big-btn ghost" data-act="auth-signup">注册新账号</button>`}
+      </div>
+    </div>
+  </div>`;
+}
+function doAuth(mode){
+  const em=($('#auth-email')||{}).value, pw=($('#auth-pass')||{}).value;
+  const errEl=$('#auth-error');
+  if(errEl) errEl.textContent='';
+  if(!em||!pw){ if(errEl) errEl.textContent='请填写邮箱和密码'; else toast('请填写邮箱和密码'); return; }
+  toast(mode==='signup'?'正在注册…':'正在登录…');
+  const p=mode==='signup'?authSignUp(em.trim(),pw):authSignIn(em.trim(),pw);
+  p.then(res=>{
+    if(res&&res.needConfirm){ if(errEl) errEl.textContent='注册成功，请先去邮箱点击确认链接，再回来登录'; else toast('注册成功，请先去邮箱确认'); return; }
+    closeCodeModal(); render(); toast('登录成功，正在同步进度…');
+    afterLogin().then(r=>{ render(); toast(r.ok?(r.applied?'已恢复账号进度 ☁️':'账号进度已同步 ☁️'):'已登录，云端暂时连不上'); });
+  }).catch(e=>{
+    const raw=(e&&e.message)||'';
+    const m=/failed to fetch|network|timeout|load failed/i.test(raw)
+      ? '网络异常，请检查网络后重试'
+      : (raw||'操作失败，请重试');
+    if(errEl){ errEl.textContent=m; toast(m); } else toast(m);
+  });
 }
 
 /* ---------- 工具 ---------- */
@@ -392,6 +585,7 @@ function profileHTML(){
 
       <h2 class="section-title">设置 <span>⚙️</span></h2>
       <div class="settings-list">
+        <div class="setting-row" data-action="cloud"><div class="s-ico">🔐</div><span>账号与云同步</span><span class="s-tail" id="cloud-status">${!cloudEnabled()?'未配置':(authSession?(authEmail()||'已登录'):'未登录')}</span></div>
         <div class="setting-row" data-action="export-code"><div class="s-ico">🔑</div><span>备份进度码</span><span class="s-tail">复制给另一台设备 ›</span></div>
         <div class="setting-row" data-action="import-code"><div class="s-ico">📥</div><span>恢复进度码</span><span class="s-tail">粘贴进度码恢复 ›</span></div>
         <div class="setting-row" data-action="rate"><div class="s-ico">🔊</div><span>发音语速</span><span class="s-tail">${state.rate<1?'慢速':'正常'} ›</span></div>
@@ -787,6 +981,7 @@ app.addEventListener('click', e=>{
     if(v && v.trim()){ state.name=v.trim().slice(0,8); saveState(); render(); }
   }
   else if(a==='about') toast('斑马英语 · 快乐学英语 v1.0');
+  else if(a==='cloud') showAuthModal();
   else if(a==='export-code') showExportCode();
   else if(a==='import-code') showImportCode();
   else if(a==='reset'){
@@ -806,6 +1001,10 @@ overlay.addEventListener('click', e=>{
   if(a==='code-close') closeCodeModal();
   else if(a==='code-copy') copyProgressCode();
   else if(a==='code-apply') applyImportedCode();
+  else if(a==='auth-signin') doAuth('signin');
+  else if(a==='auth-signup') doAuth('signup');
+  else if(a==='auth-logout') authSignOut().then(()=>{ render(); showAuthModal(true); toast('已退出登录'); });
+  else if(a==='auth-sync') pushCloud(true).then(ok=>{ closeCodeModal(); render(); toast(ok?'进度已保存到账号，下次登录就能接着学 ☁️':'保存失败，请检查网络后重试'); });
   else if(a==='exit') exitLesson();
   else if(a==='speak') speak(el.dataset.text, el.dataset.slow?'0.65':undefined);
   else if(a==='flip'){
@@ -838,6 +1037,11 @@ overlay.addEventListener('click', e=>{
 
 /* ---------- 启动 ---------- */
 render();
+
+// 每次打开应用都必须登录：会话只存在内存，刷新/关闭即失效，所以打开时强制弹出登录框。
+if(cloudEnabled() && !authSession) showAuthModal(true);
+// 云同步：已登录时启动时自动拉取账号进度（登录流程里已拉取，这里兜底）
+else if(cloudEnabled() && authSession) pullCloud().then(res=>{ if(res && res.applied) render(); });
 
 // iOS 需在用户手势中激活音频：首次触摸/点击时播放一段静音并预热语音引擎
 let audioActivated=false;
