@@ -65,10 +65,27 @@ function applyProgressCode(p){
 }
 
 /* ---------- 账号登录 + 云端同步：进度按登录用户(user_id)关联 ---------- */
-// 每次打开应用都需要登录：会话只保存在内存中，不写入 localStorage，关闭/刷新即失效。
-let authSession=null;
+// 登录会话持久化到 localStorage（效果等同于 cookie）：首次打开必须登录；
+// 之后刷新/重开页面自动恢复登录态，只要令牌没过期（或能用 refresh_token 续期）
+// 就保持当前登录人，无需重复输入密码。退出登录会清除会话并回到登录页。
+const AUTH_KEY='zebra_auth_session';
+function loadAuthSession(){
+  try{
+    const raw=localStorage.getItem(AUTH_KEY);
+    if(raw){
+      const s=JSON.parse(raw);
+      if(s && s.access_token) return s;
+    }
+  }catch(e){}
+  return null;
+}
+let authSession=loadAuthSession();
 function saveAuthSession(s){
   authSession=s||null;
+  try{
+    if(s) localStorage.setItem(AUTH_KEY, JSON.stringify(s));
+    else localStorage.removeItem(AUTH_KEY);
+  }catch(e){}
 }
 function authValid(){ return !!(authSession && authSession.access_token && (authSession.expires_at||0)>Date.now()+30000); }
 function authEmail(){ return (authSession&&authSession.user&&authSession.user.email)||''; }
@@ -881,6 +898,9 @@ function finishLesson(){
   }
   state.words=Object.keys(state.completed).length*6;
   saveState(); sfx('star');
+  // 完成章节是关键节点：自动把最新进度保存到账号（已登录时），不必再手动点同步。
+  // pushCloud 内部会检查登录态，网络失败会静默重试于下次完成/手动同步。
+  pushCloud();
 }
 function renderDone(){
   const correct=lesson.quiz.correct;
@@ -1044,10 +1064,19 @@ overlay.addEventListener('click', e=>{
 /* ---------- 启动 ---------- */
 render();
 
-// 每次打开应用都必须登录：会话只存在内存，刷新/关闭即失效，所以打开时强制弹出登录框。
-if(cloudEnabled() && !authSession) showAuthModal(true);
-// 云同步：已登录时启动时自动拉取账号进度（登录流程里已拉取，这里兜底）
-else if(cloudEnabled() && authSession) pullCloud().then(res=>{ if(res && res.applied) render(); });
+// 会话恢复：有保存的登录态就自动续期并恢复（无需重新输入密码）；
+// 令牌过期且刷新失败、或从未登录，才弹出登录框。
+if(cloudEnabled()){
+  if(authSession){
+    ensureToken().then(()=>{
+      // 续期成功后以账号进度为准
+      return pullCloud({force:true});
+    }).then(res=>{ if(res && res.applied) render(); })
+      .catch(()=>{ saveAuthSession(null); showAuthModal(true); });
+  }else{
+    showAuthModal(true);
+  }
+}
 
 // iOS 需在用户手势中激活音频：首次触摸/点击时播放一段静音并预热语音引擎
 let audioActivated=false;
