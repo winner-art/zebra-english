@@ -212,9 +212,15 @@ function pullCloud(opts){
     .catch(()=>{ updateCloudStatus('error'); return {ok:false,reason:'network'}; });
 }
 function afterLogin(){
-  // 登录后以账号里保存的进度为准；账号还没有记录时，把本机进度传上去作为初始进度
+  // 一律以账号进度为准：账号有记录就恢复；账号没有记录（新用户）就从 0 开始。
+  // 注意：绝不能把本机 localStorage 的残留进度自动上传到新账号——那会让新用户
+  // 继承上一个账号/之前测试留下的进度。上传只应发生在用户主动点「同步进度」时。
   return pullCloud({force:true}).then(res=>{
-    if(res.ok && !res.found) return pushCloud(true).then(()=>res);
+    if(res.ok && !res.found){
+      state=defaultState();
+      try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }catch(e){}
+      return Object.assign({}, res, {fresh:true});
+    }
     return res;
   });
 }
@@ -246,7 +252,7 @@ function doAuth(mode){
   p.then(res=>{
     if(res&&res.needConfirm){ if(errEl) errEl.textContent='注册成功，请先去邮箱点击确认链接，再回来登录'; else toast('注册成功，请先去邮箱确认'); return; }
     closeCodeModal(); render(); toast('登录成功，正在同步进度…');
-    afterLogin().then(r=>{ render(); toast(r.ok?(r.applied?'已恢复账号进度 ☁️':'账号进度已同步 ☁️'):'已登录，云端暂时连不上'); });
+    afterLogin().then(r=>{ render(); toast(!r.ok?'已登录，云端暂时连不上':(r.fresh?'新账号，从 0 开始学习 🌱':(r.applied?'已恢复账号进度 ☁️':'账号进度已同步 ☁️'))); });
   }).catch(e=>{
     const raw=(e&&e.message)||'';
     const m=/failed to fetch|network|timeout|load failed/i.test(raw)
