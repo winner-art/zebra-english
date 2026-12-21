@@ -1,5 +1,5 @@
 /* 斑马英语 · Service Worker（网络优先，保证更新及时） */
-const VERSION = 'zebra-english-v3';
+const VERSION = 'zebra-english-v4';
 const CACHE = VERSION;
 const ASSETS = [
   './',
@@ -37,8 +37,6 @@ self.addEventListener('activate', e => {
 // 请求策略：
 //  - 代码类文件（html/js/css/data/webmanifest）走网络优先，保证每次拿到最新版；断网才用缓存
 //  - 图片等静态资源走缓存优先，减少流量
-const SHARE = '?sharecode=X5SJT2VIJ3';
-
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
@@ -50,15 +48,9 @@ self.addEventListener('fetch', e => {
                  path.endsWith('.html') || path.endsWith('.webmanifest') ||
                  path.endsWith('.json') || path === '/' || path.endsWith('/');
 
-  // 入口页面（根路径或 index.html）且没有 sharecode：补上 sharecode 再请求，
-  // 兼容旧桌面图标锁定的旧 start_url（裸路径会返回 403）
-  const isEntry = (path === '/' || path.endsWith('/index.html'));
-  const needShare = isEntry && !url.searchParams.has('sharecode');
-  const fetchReq = needShare ? new Request(url.origin + '/' + SHARE, req) : req;
-
   if (isCode) {
     e.respondWith(
-      fetch(fetchReq).then(res => {
+      fetch(req).then(res => {
         if (res && res.status === 200) {
           const copy = res.clone();
           caches.open(CACHE).then(c => c.put(req, copy));

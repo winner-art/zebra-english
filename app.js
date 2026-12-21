@@ -7,10 +7,33 @@ const STORAGE_KEY = 'zebra_english_v1';
 function defaultState(){
   return { stars:0, completed:{}, streak:0, lastCheckin:null, name:'小斑马', rate:0.85, words:0, videoDone:false, _t:0 };
 }
+// 本机存档可能是旧版本或被手动改坏的数据：逐字段白名单 + 数字兜底，
+// 否则 stars 一旦变成字符串，后面 `state.stars += 2` 会变成字符串拼接。
+function normalizeState(raw){
+  const d=defaultState(), s=(raw&&typeof raw==='object')?raw:{};
+  const src=(s.completed&&typeof s.completed==='object')?s.completed:{};
+  const completed={};
+  Object.keys(src).forEach(id=>{
+    const v=src[id];
+    if(!v) return;
+    if(v===true) completed[id]={ score:0, stars:0, date:'' };
+    else if(typeof v==='object') completed[id]=v;
+  });
+  return Object.assign(d,{
+    stars:Math.max(0,Number(s.stars)||0),
+    completed,
+    streak:Math.max(0,Number(s.streak)||0),
+    lastCheckin:typeof s.lastCheckin==='string'?s.lastCheckin:null,
+    name:typeof s.name==='string'&&s.name.trim()?s.name.trim().slice(0,8):d.name,
+    rate:Number(s.rate)===1?1:0.85,
+    words:Math.max(0,Number(s.words)||0),
+    _t:Number(s._t)||0
+  });
+}
 function loadState(){
   try{
     const raw = localStorage.getItem(STORAGE_KEY);
-    if(raw) return Object.assign(defaultState(), JSON.parse(raw));
+    if(raw) return normalizeState(JSON.parse(raw));
   }catch(e){}
   return defaultState();
 }
@@ -334,15 +357,15 @@ function sfx(kind){
 }
 /* ---- 口语化语音引擎：真人录音优先，自然语音引擎回退 ---- */
 let voiceList=[], enVoice=null, zhVoice=null;
+const PREFER_EN=['Samantha','Google US English','Natural','Premium','Enhanced','Neural','Daniel','Alex','Ava','Allison','Karen','Moira','Tessa'];
+const PREFER_ZH=['Ting-Ting','Tingting','Google 普通话','Xiaoxiao','Yaoyao','Huihui','Siri','Meijia'];
 function pickVoices(){
   if(!('speechSynthesis' in window)) return;
   voiceList = window.speechSynthesis.getVoices() || [];
   const en = voiceList.filter(v=>/^en/i.test(v.lang));
-  const preferEn=['Samantha','Google US English','Natural','Premium','Enhanced','Neural','Daniel','Alex','Ava','Allison','Karen','Moira','Tessa'];
-  enVoice = preferEn.map(k=>en.find(v=>v.name.indexOf(k)>=0)).find(Boolean) || en[0] || null;
   const zh = voiceList.filter(v=>/^zh/i.test(v.lang));
-  const preferZh=['Ting-Ting','Tingting','Google 普通话','Yaoyao','Xiaoxiao','Huihui','Siri','Meijia'];
-  zhVoice = preferZh.map(k=>zh.find(v=>v.name.indexOf(k)>=0)).find(Boolean) || zh[0] || null;
+  enVoice = PREFER_EN.map(k=>en.find(v=>v.name.indexOf(k)>=0)).find(Boolean) || en[0] || null;
+  zhVoice = PREFER_ZH.map(k=>zh.find(v=>v.name.indexOf(k)>=0)).find(Boolean) || zh[0] || null;
 }
 if('speechSynthesis' in window){
   pickVoices();
@@ -408,19 +431,7 @@ function speak(text, rate){
 function sayZh(text){
   if(!text) return;
   try{ window.speechSynthesis && window.speechSynthesis.cancel(); }catch(e){}
-  playRealAudio(text, {lang:'zh'}, ()=>{
-    // 回退：挑最自然的中文语音，语速放慢、音调自然，避免生硬
-    try{
-      window.speechSynthesis.cancel();
-      const u=new SpeechSynthesisUtterance(text);
-      u.lang='zh-CN'; u.rate=0.9; u.pitch=1.0; u.volume=1;
-      const zhs=voiceList.filter(v=>/^zh/i.test(v.lang));
-      const prefer=['Ting-Ting','Tingting','Xiaoxiao','Yaoyao','Huihui','Google 普通话','Siri','Meijia'];
-      const v=prefer.map(k=>zhs.find(x=>x.name&&x.name.indexOf(k)>=0)).find(Boolean)||zhVoice||zhs[0];
-      if(v) u.voice=v;
-      window.speechSynthesis.speak(u);
-    }catch(e){}
-  });
+  playRealAudio(text, {lang:'zh'}, ()=>{ tts(text,'zh-CN',0.9,1.0); });
 }
 
 // 学单词：先读英文（真人音）→ 停顿 → 直接读对应中文（纯翻译）
@@ -686,11 +697,26 @@ function applyImportedCode(){
 
 /* ---------- 学习流程 ---------- */
 let lesson=null, mediaRecorder=null, audioChunks=[], confettiTimer=null;
+// 学习层里的延时任务：退出时必须清掉，否则回调会摸到已置空的 lesson
+let _answerTimer=null, _autoSayTimer=null;
+function clearLessonTimers(){
+  clearTimeout(_answerTimer); _answerTimer=null;
+  clearTimeout(_autoSayTimer); _autoSayTimer=null;
+}
+// 跟读录音的 blob URL 需要显式释放，否则每换一个词就漏一块内存
+function releaseRecording(){
+  if(lesson && lesson.repeat && lesson.repeat.audioUrl){
+    try{ URL.revokeObjectURL(lesson.repeat.audioUrl); }catch(e){}
+    lesson.repeat.audioUrl=null;
+  }
+}
 
 function startLesson(unitId, step){
   const u=UNITS.find(x=>x.id===unitId);
   if(!u) return;
   if(!isUnlocked(u.id)){ toast('先完成上一个单元哦~'); return; }
+  clearLessonTimers();
+  releaseRecording();
   window.speechSynthesis && window.speechSynthesis.cancel();
   lesson={
     unit:u, level:u.level, step:step||'learn',
@@ -704,7 +730,9 @@ function startLesson(unitId, step){
   renderLesson();
 }
 function exitLesson(){
+  clearLessonTimers();
   if(lesson && lesson.repeat.recording) stopRecord();
+  releaseRecording();
   window.speechSynthesis && window.speechSynthesis.cancel();
   lesson=null; overlay.innerHTML=''; render();
 }
@@ -754,7 +782,7 @@ function renderRepeat(){
   const words=lesson.unit.words;
   const w=words[lesson.repeat.index];
   const last=lesson.repeat.index===words.length-1;
-  lesson.repeat.audioUrl=null;
+  releaseRecording();
   overlay.innerHTML=`<div class="lesson">
     ${lessonHeader('跟读 2/3', (lesson.repeat.index+1)/words.length)}
     <div class="lesson-body">
@@ -848,7 +876,8 @@ function renderQuiz(){
     </div>
   </div>`;
   // 进入题目自动读一遍英文单词
-  setTimeout(()=>{ autoSay(q.answer.word); }, 350);
+  clearTimeout(_autoSayTimer);
+  _autoSayTimer=setTimeout(()=>{ if(lesson) autoSay(q.answer.word); }, 350);
 }
 function answerQuestion(i){
   if(lesson.quiz.answered) return;
@@ -865,7 +894,10 @@ function answerQuestion(i){
     $$('.option').forEach((btn,idx)=>{
       btn.classList.add(idx===i?'right':'dim');
     });
-    setTimeout(()=>{
+    clearTimeout(_answerTimer);
+    _answerTimer=setTimeout(()=>{
+      _answerTimer=null;
+      if(!lesson) return;
       if(lesson.quiz.idx+1>=lesson.quiz.questions.length){
         lesson.step='done'; finishLesson(); renderLesson();
       }else{
@@ -1011,10 +1043,21 @@ app.addEventListener('click', e=>{
   else if(a==='export-code') showExportCode();
   else if(a==='import-code') showImportCode();
   else if(a==='reset'){
-    if(window.confirm('确定要清空所有学习进度吗？此操作不可恢复。')){
-      localStorage.removeItem(STORAGE_KEY);
-      state=defaultState(); toast('已重置学习进度'); switchTab('home');
+    if(!window.confirm('确定要清空本机的所有学习进度吗？此操作不可恢复。')) return;
+    const signedIn=cloudEnabled()&&!!authSession;
+    // 只清本机的话，下次登录会从云端把进度拉回来，所以让用户明确选一次
+    const alsoCloud=signedIn&&window.confirm('账号云端还保存着一份进度。\n\n点「确定」：本机和云端一起清空\n点「取消」：只清本机（下次登录会从云端恢复）');
+    localStorage.removeItem(STORAGE_KEY);
+    state=defaultState(); saveState();
+    if(alsoCloud){
+      pushCloud(true).then(ok=>{
+        switchTab('home');
+        toast(ok?'本机和云端进度都已清空':'本机已清空，云端清空失败，请稍后重试');
+      });
+      return;
     }
+    switchTab('home');
+    toast(signedIn?'本机已重置，云端进度未删除':'已重置学习进度');
   }
 });
 

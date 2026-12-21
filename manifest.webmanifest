@@ -2,7 +2,7 @@
   "name": "斑马英语 · 快乐学英语",
   "short_name": "斑马英语",
   "description": "斑马风格的儿童英语学习应用：单词、跟读、测验、互动视频课。",
-  "start_url": "./?sharecode=X5SJT2VIJ3",
+  "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",

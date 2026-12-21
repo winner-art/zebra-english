@@ -87,7 +87,6 @@ OUT = os.path.dirname(os.path.abspath(__file__))
 sizes = {
     'icon-192.png': 192,
     'icon-512.png': 512,
-    'apple-touch-icon.png': 180,
     'icon-180.png': 180,
 }
 for name, sz in sizes.items():
