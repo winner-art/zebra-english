@@ -1,5 +1,5 @@
 /* 斑马英语 · Service Worker（网络优先，保证更新及时） */
-const VERSION = 'zebra-english-v4';
+const VERSION = 'zebra-english-v3';
 const CACHE = VERSION;
 const ASSETS = [
   './',

@@ -8,7 +8,7 @@ A lightweight English learning web app for young children, inspired by Zebra Eng
 - **Learning flow**: word card → repetition → listen-and-pick quiz → completion page (one tap to continue to the next unit)
 - **Designed for toddlers**: large pictures, voice guidance, and image-only quiz options, so kids can use it without reading
 - **Pronunciation**: uses real-voice audio first, with browser speech synthesis as a fallback
-- **Accounts & progress**: email sign-in is required each time the app opens. Progress (stars, completed units, streak, nickname, speech rate) is tied to the signed-in user: signing in restores the saved progress, and a **Sync Progress** button uploads the current progress to the account. Progress is also saved automatically when a lesson is completed. The Profile page keeps **Backup Progress Code** / **Restore Progress Code** as a manual, server-free fallback
+- **Accounts & progress**: email sign-in via Supabase Auth is required each time the app opens. Progress (stars, completed units, streak, nickname, speech rate) is tied to the signed-in user: signing in restores the saved progress, and a **Sync Progress** button uploads the current progress to the account. Row-level access ensures users can only read and write their own progress. The Profile page also keeps **Backup Progress Code** / **Restore Progress Code** as a manual, server-free fallback
 - **PWA**: installable on the home screen, with offline caching and automatic updates
 
 ## Run locally
@@ -31,11 +31,11 @@ Then visit `http://localhost:8080/`.
 | `styles.css` | All styles |
 | `manifest.webmanifest` | PWA install configuration |
 | `sw.js` | Service Worker cache and updates |
-| `sync-config.js` | Backend URL for cloud sync (`ZEBRA_API_URL`); leave empty to disable sync |
-| `server/` | Single-file Python backend (sign-in + progress, SQLite, no dependencies) |
+| `sync-config.js` | Optional Supabase URL and anon key for cloud sync |
+| `supabase/` | One-click SQL setup for cloud sync |
 | `make_icons.py` | Generates icons in all sizes (requires Pillow) |
 | `icon-*.png` / `apple-touch-icon.png` / `favicon.png` | App icons |
 
 ## Privacy
 
-Learning progress is stored on the device. If cloud sync is configured, a sign-in with email/password is required each time the app opens; the session is kept on the device so you stay signed in until you sign out. Progress is saved to the app's own backend keyed by the authenticated user: signing in restores the saved progress, completing a lesson saves automatically, and the **Sync Progress** button uploads the current progress to the account. Passwords are stored as salted PBKDF2 hashes, access tokens are short-lived, and each user can only read or write their own progress. Without cloud sync, moving progress between devices is done manually with a progress code.
+Learning progress is stored on the device. If cloud sync is configured, a sign-in with email/password is required each time the app opens; the session lives only in memory (never saved), so closing or refreshing the app signs you out. Progress is saved to your own Supabase project keyed by the authenticated user id: signing in restores the saved progress, and the **Sync Progress** button uploads the current progress to the account. The database exposes only two limited functions that use `auth.uid()`, so one user can never read or write another user's progress. The password is never stored. Without cloud sync, moving progress between devices is done manually with a progress code.
