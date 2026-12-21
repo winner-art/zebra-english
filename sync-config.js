@@ -1,12 +1,8 @@
 /* ============================================================
- * 斑马英语 · 云同步配置（Supabase）
+ * 斑马英语 · 后台地址配置
  *
- * 1. 在 Supabase 新建项目，把 supabase/setup.sql 在 SQL Editor 里运行一次。
- * 2. 在 Project Settings -> API 里找到 Project URL 和 anon / public key。
- * 3. 把下面两项替换成你的值。留空则不使用云同步（纯本地）。
- *
- * 说明：publishable key 是设计上可公开的客户端 key；进度数据的访问由
- *      登录令牌 + 数据库里按 auth.uid() 定位的两个 RPC 函数控制，用户之间完全隔离。
+ * 1. 部署 server/server.py（见 server/DEPLOY.md），拿到 HTTPS 地址。
+ * 2. 把下面改成你的后台地址（例如 https://zebra-api.example.com）。
+ * 3. 留空则关闭云同步，App 只把进度存在本机。
  * ============================================================ */
-window.ZEBRA_SUPABASE_URL = 'https://pdgdajwktdxmcjdqfbsc.supabase.co';
-window.ZEBRA_SUPABASE_KEY = 'sb_publishable_IqqujWt_dsiT1JqhluuNKA_PSbkDLAC';
+window.ZEBRA_API_URL = 'http://127.0.0.1:3000';

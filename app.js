@@ -89,9 +89,8 @@ function saveAuthSession(s){
 }
 function authValid(){ return !!(authSession && authSession.access_token && (authSession.expires_at||0)>Date.now()+30000); }
 function authEmail(){ return (authSession&&authSession.user&&authSession.user.email)||''; }
-function cloudApiBase(){ return String(window.ZEBRA_SUPABASE_URL||'').trim().replace(/\/+$/,''); }
-function cloudApiKey(){ return String(window.ZEBRA_SUPABASE_KEY||'').trim(); }
-function cloudEnabled(){ return !!cloudApiBase() && !!cloudApiKey(); }
+function cloudApiBase(){ return String(window.ZEBRA_API_URL||'').trim().replace(/\/+$/,''); }
+function cloudEnabled(){ return !!cloudApiBase(); }
 
 /* 云端进度只接受已知字段，防止脏数据 */
 function sanitizeCloudState(s){
@@ -123,37 +122,35 @@ function updateCloudStatus(st, msg){
   el.textContent=msg||label;
 }
 function authFetch(path, opts, token){
-  const base=cloudApiBase(), key=cloudApiKey();
-  if(!base || !key) return Promise.reject(new Error('云同步未配置'));
-  const headers=Object.assign({'Content-Type':'application/json','apikey':key}, (opts&&opts.headers)||{});
+  const base=cloudApiBase();
+  if(!base) return Promise.reject(new Error('云同步未配置'));
+  const headers=Object.assign({'Content-Type':'application/json'}, (opts&&opts.headers)||{});
   if(token) headers['Authorization']='Bearer '+token;
   return fetch(base+path, Object.assign({cache:'no-store'},opts||{},{headers}));
 }
 function authApi(path, payload, token){
   const opts={method:'POST', body:JSON.stringify(payload||{})};
-  return authFetch(path, opts, token).then(r=>r.json().then(j=>({ok:r.ok,status:r.status,data:j})));
+  return authFetch(path, opts, token).then(r=>r.json().then(j=>({ok:r.ok,status:r.status,data:j})).catch(()=>({ok:r.ok,status:r.status,data:{}})));
 }
-/* 把技术错误翻译成对用户友好的中文提示，不暴露数据库报错 */
+/* 把技术错误翻译成对用户友好的中文提示，不暴露服务端细节 */
 function friendlyAuthError(res, mode){
   const d=res.data||{};
-  const code=d.error_code||d.code||'';
-  const raw=(d.msg||d.message||d.error_description||d.error||'').toLowerCase();
+  const code=d.error_code||d.code||d.error||'';
   if(mode==='signup'){
-    if(code==='email_exists'||raw.indexOf('already registered')>=0) return '这个邮箱已经注册过了，请直接登录';
-    if(code==='email_address_invalid'||raw.indexOf('invalid')>=0&&raw.indexOf('email')>=0) return '邮箱地址格式不正确，请检查后重试';
-    if(code==='weak_password'||raw.indexOf('password')>=0) return '密码太短了，请至少设置 6 位';
-    if(code==='over_email_send_rate_limit') return '操作太频繁，请稍后再试';
+    if(code==='email_exists') return '这个邮箱已经注册过了，请直接登录';
+    if(code==='invalid_email') return '邮箱地址格式不正确，请检查后重试';
+    if(code==='weak_password') return '密码太短了，请至少设置 6 位';
     return '注册失败，请稍后重试';
   }
   // 登录：无论是账号不存在还是密码错，统一提示，避免暴露账号信息
   return '用户名或密码错误';
 }
 function authSignIn(email,password){
-  return authApi('/auth/v1/token?grant_type=password',{email,password})
+  return authApi('/api/login',{email,password})
     .then(res=>{ if(!res.ok||!res.data.access_token) throw new Error(friendlyAuthError(res,'signin')); return saveSessionFromAuth(res.data); });
 }
 function authSignUp(email,password){
-  return authApi('/auth/v1/signup',{email,password})
+  return authApi('/api/register',{email,password})
     .then(res=>{
       if(!res.ok) throw new Error(friendlyAuthError(res,'signup'));
       if(res.data.access_token) return saveSessionFromAuth(res.data);
@@ -168,14 +165,14 @@ function saveSessionFromAuth(d){
 }
 function authRefresh(){
   if(!authSession||!authSession.refresh_token) return Promise.reject(new Error('无刷新令牌'));
-  return authApi('/auth/v1/token?grant_type=refresh_token',{refresh_token:authSession.refresh_token}).then(res=>{
+  return authApi('/api/refresh',{refresh_token:authSession.refresh_token}).then(res=>{
     if(!res.ok||!res.data.access_token) throw new Error('会话已过期');
     return saveSessionFromAuth(res.data);
   });
 }
 function authSignOut(){
   const token=authSession&&authSession.access_token;
-  const p=token?authFetch('/auth/v1/logout',{method:'POST'},token).catch(()=>{}):Promise.resolve();
+  const p=token?authFetch('/api/logout',{method:'POST'},token).catch(()=>{}):Promise.resolve();
   return p.then(()=>{ saveAuthSession(null); cloudStatus='off'; scheduleCloudPush(); });
 }
 function ensureToken(){
@@ -183,16 +180,12 @@ function ensureToken(){
   if(authSession&&authSession.refresh_token) return authRefresh().then(s=>s.access_token);
   return Promise.reject(new Error('未登录'));
 }
-function cloudFetch(rpcName, payload){
-  return ensureToken().then(token=>authFetch('/rest/v1/rpc/'+rpcName,{
-    method:'POST', body:JSON.stringify(payload||{})
-  },token));
-}
 function pushCloud(force){
   if(!cloudEnabled()||!authSession) return Promise.resolve(false);
   if(_pushing && !force) return Promise.resolve(false);
   _pushing=true; updateCloudStatus('syncing');
-  return cloudFetch('zebra_save_progress',{p_state:state})
+  return ensureToken()
+    .then(token=>authFetch('/api/progress',{method:'POST',body:JSON.stringify({state:state})},token))
     .then(r=>{ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
     .then(j=>{ if(!j||j.ok!==true) throw new Error('bad response'); cloudLastSync=Date.now(); updateCloudStatus('ok'); return true; })
     .catch(()=>{ updateCloudStatus('error'); return false; })
@@ -207,11 +200,12 @@ function pullCloud(opts){
   opts=opts||{};
   if(!cloudEnabled()||!authSession) return Promise.resolve({ok:false,reason:'not logged in'});
   updateCloudStatus('syncing');
-  return cloudFetch('zebra_get_progress',{})
+  return ensureToken()
+    .then(token=>authFetch('/api/progress',{method:'GET'},token))
     .then(r=>{ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
     .then(j=>{
-      if(j===null || j===undefined){ updateCloudStatus('ok'); return {ok:true,found:false}; }
-      if(!j||typeof j!=='object'||!j.state){ updateCloudStatus('error'); return {ok:false,reason:'bad response'}; }
+      if(!j||j.ok!==true){ updateCloudStatus('error'); return {ok:false,reason:'bad response'}; }
+      if(j.found===false || !j.state){ updateCloudStatus('ok'); return {ok:true,found:false}; }
       const clean=sanitizeCloudState(j.state);
       if(!clean){ updateCloudStatus('error'); return {ok:false,reason:'bad state'}; }
       const localT=Number(state._t)||0;
@@ -242,7 +236,7 @@ function afterLogin(){
   });
 }
 function showAuthModal(force){
-  if(!cloudEnabled()){ toast('请先在 sync-config.js 配置 Supabase'); return; }
+  if(!cloudEnabled()){ toast('请先在 sync-config.js 配置后台地址'); return; }
   const email=authEmail();
   overlay.innerHTML=`<div class="code-modal" id="auth-modal">
     <div class="code-card">
