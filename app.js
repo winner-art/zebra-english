@@ -483,7 +483,7 @@ function homeHTML(){
       <div class="header-top">
         <div class="brand">
           <svg class="zebra"><use href="#zebra-face"/></svg>
-          <div><h1>斑马英语</h1><p>每天进步一点点</p></div>
+          <div><h1>斑马英语妞妞的英语学习网站</h1><p>每天进步一点点</p></div>
         </div>
         <div class="star-pill" data-action="profile">${icon('ico-star')}<span>${state.stars}</span></div>
       </div>
