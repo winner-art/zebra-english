@@ -83,7 +83,8 @@ def draw_zebra(size):
     img = img.resize((size, size), Image.LANCZOS)
     return img
 
-OUT = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets', 'img')
+os.makedirs(OUT, exist_ok=True)
 sizes = {
     'icon-192.png': 192,
     'icon-512.png': 512,

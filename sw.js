@@ -1,17 +1,18 @@
 /* 斑马英语 · Service Worker（网络优先，保证更新及时） */
-const VERSION = 'zebra-english-v4';
+const VERSION = 'zebra-english-v5';
 const CACHE = VERSION;
 const ASSETS = [
   './',
   './index.html',
-  './styles.css',
-  './app.js',
-  './data.js',
+  './assets/css/styles.css',
+  './assets/js/app.js',
+  './assets/js/data.js',
+  './assets/js/sync-config.js',
   './manifest.webmanifest',
-  './icon-192.png',
-  './icon-512.png',
-  './icon-180.png',
-  './favicon.png'
+  './assets/img/icon-192.png',
+  './assets/img/icon-512.png',
+  './assets/img/icon-180.png',
+  './assets/img/favicon.png'
 ];
 
 // 安装：清掉旧版本缓存，重新预缓存

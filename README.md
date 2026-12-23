@@ -23,18 +23,21 @@ Then visit `http://localhost:8080/`.
 
 ## Files
 
-| File | Description |
-| --- | --- |
-| `index.html` | Page shell and SVG icon sprites |
-| `app.js` | App logic, state, audio, learning flow, quiz, progress codes |
-| `data.js` | Course, unit, and word data |
-| `styles.css` | All styles |
-| `manifest.webmanifest` | PWA install configuration |
-| `sw.js` | Service Worker cache and updates |
-| `sync-config.js` | Optional Supabase URL and anon key for cloud sync |
-| `supabase/` | One-click SQL setup for cloud sync |
-| `make_icons.py` | Generates icons in all sizes (requires Pillow) |
-| `icon-*.png` / `favicon.png` | App icons |
+```text
+index.html                  Page shell and SVG icon sprites (entry point, must stay at root)
+manifest.webmanifest        PWA install configuration (scope is root)
+sw.js                       Service Worker cache and updates (scope is root)
+assets/css/styles.css       All styles
+assets/js/app.js            App logic, state, audio, learning flow, quiz, progress codes
+assets/js/data.js           Course, unit, and word data
+assets/js/sync-config.js    Optional Supabase URL and anon key for cloud sync
+assets/img/icon-*.png       App icons (180/192/512)
+assets/img/favicon.png      Browser favicon
+tools/make_icons.py         Generates the icons above (requires Pillow)
+supabase/                   One-click SQL setup for cloud sync
+```
+
+Keep `index.html`, `manifest.webmanifest` and `sw.js` at the root: the manifest scope, the service worker scope, and offline caching all resolve from there. Everything loaded by the page lives under `assets/`.
 
 ## Privacy
 
